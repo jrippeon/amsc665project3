@@ -4,7 +4,7 @@ N= 7
 
 def pairwise_distances(x):
     '''
-    Return an n x n vector of pairwise distances, given input x of shape (..., 2N)
+    Return an (..., N, N) array of pairwise distances, given input x of shape (..., 2N)
     '''
     X,Y= x[..., :N], x[..., N:]
     # pairwise distances
@@ -29,24 +29,34 @@ def V_and_dV(x):
     r2= dx**2 + dy**2
 
     # this will fix the divide by zeros on the diagonal
-    np.fill_diagonal(r2, np.inf)
+    idx= np.arange(N)
+    r2[..., idx, idx]= np.inf
+    # np.fill_diagonal(r2, np.inf)
     ir6= (r2**-3)
 
     ## potential
 
     # triu(..., 1) only sums the things above the first diagonal, i.e. with j > i
-    V= 4 * np.sum(np.triu(ir6**2 - ir6, 1))
+    V= 4 * np.sum(np.triu(ir6**2 - ir6, 1), axis=(-1, -2))
 
     ## gradient
 
     c= 4 * (-12 * ir6**2 + 6 * ir6) / r2
 
 
-    gx= np.sum(c * dx, axis=1)
-    gy= np.sum(c * dy, axis=1)
+    gx= np.sum(c * dx, axis=-1)
+    gy= np.sum(c * dy, axis=-1)
 
-    dV= np.concatenate([gx, gy])
+    dV= np.concatenate([gx, gy], axis=-1)
     return V, dV
+
+# def V(x):
+#     '''
+#     Just the potential energy function
+#     '''
+#     dx, dy= pairwise_distances(x)
+#     r2= dx**2 + dy**2
+#     ir6= r2**-3
 
 def sorted_coord_numbers(x):
     '''

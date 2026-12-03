@@ -14,7 +14,7 @@ rng= np.random.default_rng(1234)
 
 kmax=2**11
 k= 2**9
-epsilon= 1
+epsilon= 2
 epsilon_values= [1]
 p_values= [9]
 
@@ -52,29 +52,34 @@ V, dV= md.V_and_dV(x)
 # total number of data points
 N= d2.shape[0]
 
+# how many different angles we will use for the figure
+n_angles= 1
+
 for p in p_values:
     k= 2**p
     for epsilon in epsilon_values:
-        print(f'k={k}\teps={epsilon}')
 
         # these were computed for the maximum k, we can just slice like this to get smaller ks
         lam, v= dmap.dmap(d2[:, :k], idx[:, :k], epsilon, tol=1e-6, n_evecs=4)
         # ensure that the axes are the same in every run
         v= util.fix_signs(v)
+        np.save(ROOT / 'resources' / f'embedding_e{epsilon}_k{k}.npy', v[:, 1:])
 
         # only plot some subset of the points, so the plot doesn't lag
         keep= util.thin_by_grid(v[:, 1:], n_bins=100)
 
-        fig= plt.figure()
-        ax= fig.add_subplot(projection='3d')
-        ax.set(
-            title=f'$\\epsilon={epsilon}, k={k}$',
-            xlabel='$v_1$',
-            ylabel='$v_2$',
-            zlabel='$v_3$',
-        )
-        ax.view_init(-35, 45, 180)
+        # plot a bunch of different angles
+        fig, axs= plt.subplots(1, n_angles, subplot_kw={'projection':'3d'})
+        fig.suptitle(f'$\\epsilon={epsilon}, k={k}$')
+        for i in range(n_angles):
+            print(f'k={k}\teps={epsilon}')
+            axs[i].set(
+                xlabel='$v_1$',
+                ylabel='$v_2$',
+                zlabel='$v_3$',
+            )
+            axs[i].view_init(-20, 45+360 / n_angles * i, 180)
 
-        ax.scatter(v[keep, 1], v[keep, 2], v[keep, 3], c=V[keep])
-        fig.savefig(ROOT / 'writeup' / 'figures' / f'dmap_eps{epsilon}_k{k}.pdf')
+            axs[i].scatter(v[keep, 1], v[keep, 2], v[keep, 3], c=V[keep])
+        fig.savefig(ROOT / 'writeup' / 'figures' / f'dmap_eps{epsilon}_k{k}_spin.pdf')
     plt.show()

@@ -3,7 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from pathlib import Path
-ROOT= Path(__file__).resolve().parents[1]
+ROOT= Path(__file__).resolve().parents[2]
 
 SEED= 1230849
 

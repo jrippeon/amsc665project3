@@ -5,7 +5,7 @@ import dnet
 import training
 from sklearn.model_selection import train_test_split
 from pathlib import Path
-ROOT= Path(__file__).resolve().parents[1]
+ROOT= Path(__file__).resolve().parents[2]
 
 RUN_NAME= 'improve'
 ckpt_file= ROOT / 'resources' / f'dnet_{RUN_NAME}.pt'

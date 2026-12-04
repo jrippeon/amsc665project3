@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
 from pathlib import Path
 import util
-ROOT= Path(__file__).resolve().parents[1]
+ROOT= Path(__file__).resolve().parents[2]
 
 rng= np.random.default_rng(1234)
 

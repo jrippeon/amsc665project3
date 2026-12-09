@@ -24,7 +24,7 @@ class TrainConfig:
     replay_memory_length : int = 10000
 
     # gradient clipping
-    clip : float = 100
+    grad_clip : float = 100
 
 @dataclass
 class Config:

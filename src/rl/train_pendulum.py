@@ -14,7 +14,7 @@ cfg= config.Config(
         grad_clip=10
     ),
     model=config.ModelConfig(
-        depth=1,
+        depth=2,
         width=64,
         n_observations=4,
         n_actions=3
@@ -23,12 +23,12 @@ cfg= config.Config(
 
 env= pc.SingleEnv(pc.PendulumCartAccel(n=1))
 
-trainer= dqn.Trainer(cfg, env, 'cpu', 'pendulum_easy6', ckpt_dir)
+trainer= dqn.Trainer(cfg, env, 'cpu', '2_layers', ckpt_dir)
 
 if trainer.ckpt_file.exists():
     trainer.load_checkpoint(trainer.ckpt_file)
 
-trainer.train(num_episodes=600, print_interval=10, save_interval=100)
+trainer.train(num_episodes=600, print_interval=50, save_interval=300, eval_interval=50)
 
 
 

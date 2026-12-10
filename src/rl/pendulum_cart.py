@@ -13,7 +13,7 @@ MAX_V= 2
 L= 1.0
 M= 1.0
 G= 9.81
-TRACK_SIZE=1
+TRACK_SIZE=2
 
 class PendulumCartAccel:
     def __init__(self, n, dt=0.05, substeps=5, max_steps=200, accel=9, kill_threshold=torch.pi/4, device='cpu'):
@@ -50,11 +50,12 @@ class PendulumCartAccel:
         input u directly controls the acceleration of the cart (by magic).
         '''
         y, yp, t, tp= x[..., 0], x[..., 1], x[..., 2], x[..., 3]
-        tpp= -u / L * torch.cos(t) + G / L * torch.sin(t)
-        # if we're pressed against the wall we're not accelerating
-        oob= torch.abs(y) > TRACK_SIZE
-        ypp= u
-        ypp[oob]= 0
+        # check if we're trying to go through a wall
+        blocked= ((y >= TRACK_SIZE) & (u > 0)) | ((y <= -TRACK_SIZE) & (u < 0))
+        # zero the acceleration in these cases
+        a= torch.where(blocked, torch.zeros_like(u), u)
+        ypp= a
+        tpp= -a / L * torch.cos(t) + G / L * torch.sin(t)
         return torch.stack([yp, ypp, tp, tpp], dim=-1)
 
     def rk4(self, x, u):
@@ -106,11 +107,12 @@ class PendulumCartAccel:
             # if we hit a wall, stop
             oob= torch.abs(x[..., 0]) > TRACK_SIZE
             x[oob, 0]= x[oob, 0].clamp(-TRACK_SIZE, TRACK_SIZE)
-            x[oob, 1]= 0
             # the pendulum mass keeps the same angular velocity 
             # (but radial velocity of course goes to zero)
             # dθ_2 = dθ_1 + dy cos(θ) / l
-            x[oob, 3]= x[oob,0] + x[oob, 1] * torch.cos(x[oob, 2]) / L
+            x[oob, 3]= x[oob,3] + x[oob, 1] * torch.cos(x[oob, 2]) / L
+            # now we can reset the velocity
+            x[oob, 1]= 0
         self.t += 1
 
         reward= self.reward(x)

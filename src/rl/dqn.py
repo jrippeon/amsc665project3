@@ -237,6 +237,9 @@ class Trainer:
             self.best_return= avg_return
             self.save_checkpoint(self.best_file)
 
+        self.history['eval_returns'].append(avg_return)
+        self.history['eval_episodes'].append(self.episode)
+
 
     def train(self, num_episodes, print_interval, save_interval, eval_interval):
         '''

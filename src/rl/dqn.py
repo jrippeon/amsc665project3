@@ -88,142 +88,157 @@ class DQN(nn.Module):
             return int(self.network(state).argmax(dim=-1))
         
 
+class Trainer:
+    def __init__(self, cfg : Config, env, device, run_name, ckpt_dir):
+        self.cfg, self.env, self.device, self.run_name= cfg, env, device, run_name
+        self.ckpt_file= ckpt_dir / f'{run_name}.pt'
+        self.best_file= ckpt_dir / f'{run_name}_best.pt'
 
-def save_checkpoint(run_name, ckpt_file, policy_net, target_net, opt, episode, cfg, loss_history, replay_memory, steps_done):
-    ckpt={
-        'run_name': run_name,
-        'policy_net': policy_net.state_dict(),
-        'target_net': target_net.state_dict(),
-        'optimizer': opt.state_dict(),
-        'episode': episode,
-        'steps_done' : steps_done,
-        'loss_history': loss_history,
-        'config': asdict(cfg),
-        'torch_rng': torch.get_rng_state(),
-        'cuda_rng': torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
-        'replay_memory' : replay_memory.state_dict()
-    }
-    tmp= ckpt_file.with_suffix('.tmp')
-    torch.save(ckpt, tmp)
-    os.replace(tmp, ckpt_file)
+        self.policy_net= DQN(cfg).to(device)
+        self.target_net= DQN(cfg).to(device)
+        self.target_net.load_state_dict(self.policy_net.state_dict())
 
-### routine to update the model ###
-def optimize_model(policy_net, target_net, memory, opt, cfg, device):
+        self.opt= torch.optim.AdamW(self.policy_net.parameters(), lr=cfg.train.lr)
+        self.memory= ReplayBuffer(cfg.train.replay_memory_length, cfg.model.n_observations, device)
 
-    # if we don't have enough memory steps to make up a full batch, don't even try
-    # NOTE: the memory is shared ACROSS episodes, so we're not simply giving
-    # up if the model consistently dies before we fill the memory in each episode
-    if len(memory) < cfg.train.batch_size:
-        return
+        self.history= dict(episode_returns=[], episode_lengths=[], eval_returns=[], eval_episodes=[])
 
-    # sample from the memory
-    s, a, r, s2, term= memory.sample(cfg.train.batch_size)
-    # s= torch.stack(s)
-    # s2= torch.stack(s2)
-    # these are just lists of primatives, so we can convert directly
-    # a= torch.tensor(a, dtype=torch.long, device=device)
-    # r= torch.tensor(r, dtype=torch.float32, device=device)
-    # term= torch.tensor(term, dtype=torch.float32, device=device)
+        self.episode= 0
+        self.steps_done= 0
 
-    # gather selects the entries in the output vector which correspond to the actions actually taken
-    q_sa= policy_net(s).gather(-1, a.unsqueeze(-1)).squeeze(-1)
+    def save_checkpoint(self, path):
+        ckpt={
+            'run_name': self.run_name,
+            'policy_net': self.policy_net.state_dict(),
+            'target_net': self.target_net.state_dict(),
+            'optimizer': self.opt.state_dict(),
+            'episode': self.episode,
+            'steps_done' : self.steps_done,
+            'history': self.history,
+            'config': asdict(self.cfg),
+            'replay_memory' : self.memory.state_dict()
+        }
+        tmp= path.with_suffix('.tmp')
+        torch.save(ckpt, tmp)
+        os.replace(tmp, path)
 
-    with torch.no_grad():
-        next_v= target_net(s2).max(dim=-1).values
-        # the (1-term) is zero for terminated states, acts as a mask
-        target= r + cfg.train.gamma * (1.0 - term) * next_v
+    def load_checkpoint(self, path):
 
-    assert q_sa.shape == target.shape
-    loss= F.smooth_l1_loss(q_sa, target)
+        if not path.exists():
+            raise Exception(f'File {path} does not exist!')
 
-    opt.zero_grad()
-    loss.backward()
-    torch.nn.utils.clip_grad_value_(policy_net.parameters(), cfg.train.grad_clip)
-    opt.step()
+        ckpt= torch.load(path, map_location=self.device)
+
+        if self.run_name != ckpt['run_name']:
+            raise Exception(f'Attempted to load checkpoint for run {ckpt['run_name']} to trainer for run {self.run_name}!')
+
+        self.cfg= Config.from_dict(ckpt['config'])
+        self.policy_net.load_state_dict(ckpt['policy_net'])
+        self.target_net.load_state_dict(ckpt['target_net'])
+        self.opt.load_state_dict(ckpt['optimizer'])
+        self.memory.load_state_dict(ckpt['replay_memory'])
+        self.episode= ckpt['episode']
+        self.steps_done= ckpt['steps_done']
+        self.history= ckpt['history']
+
+    def optimize_model(self):
+        '''
+        Run one step of the optimizer.
+        '''
+        # if we don't have enough memory steps to make up a full batch, don't even try
+        # NOTE: the memory is shared ACROSS episodes, so we're not simply giving
+        # up if the model consistently dies before we fill the memory in each episode
+        if len(self.memory) < self.cfg.train.batch_size:
+            return
+
+        # sample from the memory
+        s, a, r, s2, term= self.memory.sample(self.cfg.train.batch_size)
+        # s= torch.stack(s)
+        # s2= torch.stack(s2)
+        # these are just lists of primatives, so we can convert directly
+        # a= torch.tensor(a, dtype=torch.long, device=device)
+        # r= torch.tensor(r, dtype=torch.float32, device=device)
+        # term= torch.tensor(term, dtype=torch.float32, device=device)
+
+        # gather selects the entries in the output vector which correspond to the actions actually taken
+        q_sa= self.policy_net(s).gather(-1, a.unsqueeze(-1)).squeeze(-1)
+
+        with torch.no_grad():
+            next_v= self.target_net(s2).max(dim=-1).values
+            # the (1-term) is zero for terminated states, acts as a mask
+            target= r + self.cfg.train.gamma * (1.0 - term) * next_v
+
+        assert q_sa.shape == target.shape
+        loss= F.smooth_l1_loss(q_sa, target)
+
+        self.opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_value_(self.policy_net.parameters(), self.cfg.train.grad_clip)
+        self.opt.step()
+
+    def epsilon(self):
+        '''
+        Get the current epsilon value.
+        '''
+        return self.cfg.train.eps_end + (self.cfg.train.eps_init - self.cfg.train.eps_end) * math.exp(-self.steps_done / self.cfg.train.eps_decay) 
+
+    def soft_update(self):
+        '''
+        soft target update θ' <--- τθ + (1-τ)θ', where θ and θ' are policy and target weights
+        '''
+        target_state_dict= self.target_net.state_dict()
+        policy_state_dict= self.policy_net.state_dict()
+        for key in policy_state_dict:
+            target_state_dict[key]= policy_state_dict[key] * self.cfg.train.tau + target_state_dict[key] * (1 - self.cfg.train.tau)
+        self.target_net.load_state_dict(target_state_dict)
 
 
-# I put the type hints solely so my IDE autocompletes lol (thinking more, that's kinda the only point in Python I guess)
-def train(*,policy_net : DQN, target_net : DQN, opt, run_name, ckpt_file, num_episodes, cfg : Config, device, env, save_interval=500, announce_interval=100):
-    '''
-    Train the model for num_batches steps, 
-    '''
-    history= dict(epsisode=[], loss=[], episode_returns=[])
-    start_episode= 0
-    steps_done= 0
-    memory= ReplayBuffer(cfg.train.replay_memory_length, cfg.model.n_observations, device)
-
-    ### load previous checkpoint, if it exists ###
-
-    if ckpt_file.exists():
-        print(f'Loading weights from {ckpt_file}')
-        ckpt= torch.load(ckpt_file, map_location=device)
-        assert run_name == ckpt['run_name'], f'Checkpoint is for run "{ckpt["run_name"]}", not "{run_name}"!'
-
-        cfg= Config.from_dict(ckpt['config'])
-        policy_net.load_state_dict(ckpt['policy_net'])
-        target_net.load_state_dict(ckpt['target_net'])
-        opt.load_state_dict(ckpt['optimizer'])
-        memory.load_state_dict(ckpt['replay_memory'])
-        start_episode= ckpt['episode']
-        steps_done= ckpt['steps_done']
-        history= ckpt['loss_history']
-
-    ### Actual training loop ###
-
-    policy_net.train()
-
-
-    # this will track the average return between announcements
-    avg_return= 0.0
-    avg_length= 0
-    for episode in range(start_episode, start_episode + num_episodes):
-        obs, _= env.reset() # matches the Gymnasium API
-        state= torch.as_tensor(obs, dtype=torch.float32, device=device)
+    def simulate_episode(self, learn : bool):
+        '''
+        Simulate one episode, and return the total reward and number of steps
+        '''
+        obs, _= self.env.reset()
+        state= torch.as_tensor(obs, dtype=torch.float32, device=self.device)
 
         ep_return= 0.0
-        # run an episode until it terminates
         for t in count():
-            # compute the epsilon according to our annealing schedule
-            # (could de-hardcode this, but I doubt I will bother)
-            eps= cfg.train.eps_end + (cfg.train.eps_init - cfg.train.eps_end) * math.exp(-steps_done / cfg.train.eps_decay)
-            steps_done += 1
-
-            # pick our next action
-            action= policy_net.select_action(state, eps)
-
-            # compute the next state
-            obs, reward, terminated, truncated, _ = env.step(action)
-
-            # update the reward
+            eps= self.epsilon() if learn else 0.0
+            action= self.policy_net.select_action(state, eps)
+            obs, reward, terminated, truncated, _ = self.env.step(action)
             ep_return += float(reward)
+            next_state= torch.as_tensor(obs, dtype=torch.float32, device=self.device)
 
-            # update our memory
-            next_state= torch.as_tensor(obs, dtype=torch.float32, device=device)
-            memory.push(state, action, float(reward), next_state, bool(terminated))
+            if learn:
+                self.steps_done += 1
+                self.memory.push(state, action, float(reward), next_state, bool(terminated))
+                self.optimize_model()
+                self.soft_update()
 
-            # actually take the step
             state= next_state
 
-            # perform optimization
-            optimize_model(policy_net, target_net, memory, opt, cfg, device)
-
-            # soft target update θ' <--- τθ + (1-τ)θ', where θ and θ' are policy and target weights
-            target_state_dict= target_net.state_dict()
-            policy_state_dict= policy_net.state_dict()
-            for key in policy_state_dict:
-                target_state_dict[key]= policy_state_dict[key] * cfg.train.tau + target_state_dict[key] * (1 - cfg.train.tau)
-            target_net.load_state_dict(target_state_dict)
-
             if terminated or truncated:
-                history['episode_returns'].append(ep_return)
-                avg_return+= ep_return
-                ep_return= 0
-                avg_length+= t+1
-                if (episode + 1)% announce_interval == 0:
-                    print(f'Episode {episode: <4}: Average length {avg_length / announce_interval: <4} steps, Average return {avg_return / announce_interval}')
-                    avg_length, avg_return= 0, 0.0
-                break
+                return ep_return, t+1
 
-        if episode % save_interval == 0 or episode == start_episode + num_episodes - 1:
-            print(f'Episode {episode:<4}, saving checkpoint to {ckpt_file}')
-            save_checkpoint(run_name, ckpt_file, policy_net, target_net, opt, episode+1, cfg, history, memory, steps_done)
+    def train(self, num_episodes, print_interval, save_interval):
+        '''
+        Train the model for the requested number of episodes.
+        '''
+
+        avg_return, avg_length= 0.0, 0
+        for i in range(num_episodes):
+
+            ep_return, ep_length= self.simulate_episode(learn=True)
+            avg_return += ep_return
+            avg_length += ep_length
+            self.history['episode_returns'].append(ep_return)
+            self.history['episode_lengths'].append(ep_length)
+
+            if (i+1) % print_interval == 0:
+                print(f'Episode {self.episode:<6}: Current average return {avg_return / print_interval:0.5f}, Current average length {avg_length / print_interval : <3} steps.')
+                avg_return, avg_length= 0.0, 0
+
+            if i % save_interval == 0 or i == num_episodes - 1:
+                print(f'Episode {self.episode:<6}, saving checkpoint to {self.ckpt_file}')
+                self.save_checkpoint(self.ckpt_file)
+
+            self.episode += 1

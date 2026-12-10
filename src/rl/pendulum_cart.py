@@ -8,15 +8,15 @@ import math, torch
 
 # state is (y, y', θ, θ')
 
-MAX_OMEGA= torch.pi * 2
+MAX_OMEGA= torch.pi / 4
 MAX_V= 2
 L= 1.0
 M= 1.0
 G= 9.81
 TRACK_SIZE=1
 
-class PendulumCartBalanceAccel:
-    def __init__(self, n, dt=0.05, substeps=5, max_steps=200, accel=0.5, kill_threshold=torch.pi/4, device='cpu'):
+class PendulumCartAccel:
+    def __init__(self, n, dt=0.05, substeps=5, max_steps=200, accel=9, kill_threshold=torch.pi/4, device='cpu'):
         self.n= n
         self.dev= device
         self.h= dt / substeps
@@ -28,6 +28,7 @@ class PendulumCartBalanceAccel:
 
         # this holds our current state
         self.x= self._sample_init()
+        self.t= torch.zeros(n, dtype=torch.long, device=device)
         # track dead instances
         self.killed= torch.zeros(n, dtype=torch.long, device=device)
 
@@ -47,8 +48,8 @@ class PendulumCartBalanceAccel:
         input u directly controls the acceleration of the cart (by magic).
         '''
         y, yp, t, tp= x[..., 0], x[..., 1], x[..., 2], x[..., 3]
-        tpp= -u / L * torch.cos(tp) + G / L * torch.sin(t)
-        return torch.stack([tp, tpp, yp, u])
+        tpp= -u / L * torch.cos(t) + G / L * torch.sin(t)
+        return torch.stack([yp, u, tp, tpp], dim=-1)
 
     def rk4(self, x, u):
         '''
@@ -83,7 +84,7 @@ class PendulumCartBalanceAccel:
         '''
         self.x= self._sample_init()
         self.t.zero_()
-        return self.obs(self.x)
+        return self.obs()
 
     @torch.no_grad()
     def step(self, a):
@@ -103,12 +104,24 @@ class PendulumCartBalanceAccel:
         reward= self.reward(x)
         terminated= torch.abs(x[..., 2]) > self.kill_threshold
         truncated= self.t >= self.max_steps
-        next_obs= self.obs(x)
+        next_obs= x
 
         # automatically reset any instances which finished
         done= terminated | truncated
         self.x= torch.where(done[..., None], self._sample_init(), x)
         self.t= torch.where(done, torch.zeros_like(self.t), self.t)
-        return next_obs, reward, terminated, truncated, self.obs(self.x)
+        return next_obs, reward, terminated, truncated, self.obs()
 
 
+class SingleEnv:
+    def __init__(self, vec_env):
+        assert vec_env.n == 1
+        self.env= vec_env
+
+    def reset(self):
+        return self.env.reset()[0], {}
+
+    def step(self, action):
+        a= torch.tensor([action], device=self.env.dev)
+        next_obs, r, term, trunc, _= self.env.step(a)
+        return next_obs[0], float(r[0]), bool(term[0]), bool(trunc[0]), {}

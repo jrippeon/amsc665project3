@@ -19,6 +19,8 @@ class PendulumCartAccel:
     def __init__(self, n, dt=0.05, substeps=5, max_steps=200, accel=9, kill_threshold=torch.pi/4, device='cpu'):
         self.n= n
         self.dev= device
+        self.substeps= substeps
+        self.dt= dt
         self.h= dt / substeps
         self.substeps= substeps
         self.max_steps= max_steps
@@ -49,7 +51,11 @@ class PendulumCartAccel:
         '''
         y, yp, t, tp= x[..., 0], x[..., 1], x[..., 2], x[..., 3]
         tpp= -u / L * torch.cos(t) + G / L * torch.sin(t)
-        return torch.stack([yp, u, tp, tpp], dim=-1)
+        # if we're pressed against the wall we're not accelerating
+        oob= torch.abs(y) > TRACK_SIZE
+        ypp= u
+        ypp[oob]= 0
+        return torch.stack([yp, ypp, tp, tpp], dim=-1)
 
     def rk4(self, x, u):
         '''
@@ -68,7 +74,9 @@ class PendulumCartAccel:
         agent center the cart
         '''
         y= x[...,0]
-        return 1 - (y/TRACK_SIZE)**2
+        # return 1 - (y/TRACK_SIZE)**2
+        # it wasn't going to the middle enough
+        return torch.exp(-(y * 2/TRACK_SIZE)**2)
 
     def obs(self):
         '''
@@ -99,6 +107,10 @@ class PendulumCartAccel:
             oob= torch.abs(x[..., 0]) > TRACK_SIZE
             x[oob, 0]= x[oob, 0].clamp(-TRACK_SIZE, TRACK_SIZE)
             x[oob, 1]= 0
+            # the pendulum mass keeps the same angular velocity 
+            # (but radial velocity of course goes to zero)
+            # dθ_2 = dθ_1 + dy cos(θ) / l
+            x[oob, 3]= x[oob,0] + x[oob, 1] * torch.cos(x[oob, 2]) / L
         self.t += 1
 
         reward= self.reward(x)
@@ -125,3 +137,6 @@ class SingleEnv:
         a= torch.tensor([action], device=self.env.dev)
         next_obs, r, term, trunc, _= self.env.step(a)
         return next_obs[0], float(r[0]), bool(term[0]), bool(trunc[0]), {}
+
+    def obs(self):
+        return self.env.obs()

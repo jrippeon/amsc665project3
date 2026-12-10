@@ -7,11 +7,12 @@ from pathlib import Path
 ROOT= Path(__file__).resolve().parents[2]
 
 
-run_name= 'pendulum_easy4'
-ckpt_file= ROOT / 'resources' / 'rl' / f'{run_name}.pt'
+ckpt_dir= ROOT / 'resources' / 'rl' 
 
 cfg= config.Config(
-    train= config.TrainConfig(),
+    train= config.TrainConfig(
+        grad_clip=10
+    ),
     model=config.ModelConfig(
         depth=1,
         width=64,
@@ -20,32 +21,17 @@ cfg= config.Config(
     )
 )
 
-policy_net= dqn.DQN(cfg)
-target_net= dqn.DQN(cfg)
-# this is just a copy of that, yeah?
-target_net.load_state_dict(policy_net.state_dict())
+env= pc.SingleEnv(pc.PendulumCartAccel(n=1))
 
-vec_env= pc.PendulumCartAccel(n=1)
-env= pc.SingleEnv(vec_env)
+trainer= dqn.Trainer(cfg, env, 'cpu', 'pendulum_easy6', ckpt_dir)
 
-opt= torch.optim.AdamW(policy_net.parameters(), lr=cfg.train.lr)
+if trainer.ckpt_file.exists():
+    trainer.load_checkpoint(trainer.ckpt_file)
 
-dqn.train(
-    policy_net=policy_net,
-    target_net=target_net,
-    opt=opt,
-    run_name=run_name,
-    ckpt_file=ckpt_file,
-    num_episodes=100,
-    cfg=cfg,
-    device='cpu',
-    env=env,
-    save_interval=100,
-    announce_interval=50
-)
-ckpt= torch.load(ckpt_file)
-hist= ckpt['loss_history']
+trainer.train(num_episodes=600, print_interval=10, save_interval=100)
 
-plt.plot(hist['episode_returns'])
+
+
+plt.plot(trainer.history['episode_returns'])
 plt.show()
 

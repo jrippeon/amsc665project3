@@ -35,18 +35,23 @@ model, ckpt= train.load_checkpoint(data_dir / f'best_{run_name}.pt', device)
 blank_context= torch.zeros((1,1), dtype=torch.long, device=device)
 
 
-out= model.generate(blank_context, 1000)
-result= decode(out[0].tolist())
-s= ''.join(result)
-print(s)
+# out= model.generate(blank_context, 5000)
+# result= decode(out[0].tolist())
+# s= ''.join(result)
+# print(s)
+
+history= ckpt['history']
 
 
-t= ckpt['history']['train_loss']
-v= ckpt['history']['val_loss']
-step= ckpt['history']['step']
+t= history['train_loss']
+v= history['val_loss']
+step= history['step']
 
 plt.plot(step, t)
 plt.plot(step, v)
+plt.xlabel('Training step')
+plt.ylabel('Loss')
+plt.legend(['Train', 'Validation'])
 plt.show()
 
 

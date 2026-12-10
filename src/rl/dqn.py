@@ -106,6 +106,9 @@ class Trainer:
         self.episode= 0
         self.steps_done= 0
 
+        self.eval_length= 50
+        self.best_return= -torch.inf
+
     def save_checkpoint(self, path):
         ckpt={
             'run_name': self.run_name,
@@ -219,7 +222,23 @@ class Trainer:
             if terminated or truncated:
                 return ep_return, t+1
 
-    def train(self, num_episodes, print_interval, save_interval):
+    def evaluate_model(self):
+        '''
+        Evaluate the model on a number of self.eval_length episodes and average the return.
+        '''
+        avg_return= 0.0
+        for i in range(self.eval_length):
+            ret, _= self.simulate_episode(learn=False)
+            avg_return += ret
+        avg_return /= self.eval_length
+
+        if avg_return > self.best_return:
+            print(f'Avg score: {avg_return:0.5f}, Prev best: {self.best_return:0.5f}, saving.')
+            self.best_return= avg_return
+            self.save_checkpoint(self.best_file)
+
+
+    def train(self, num_episodes, print_interval, save_interval, eval_interval):
         '''
         Train the model for the requested number of episodes.
         '''
@@ -234,8 +253,11 @@ class Trainer:
             self.history['episode_lengths'].append(ep_length)
 
             if (i+1) % print_interval == 0:
-                print(f'Episode {self.episode:<6}: Current average return {avg_return / print_interval:0.5f}, Current average length {avg_length / print_interval : <3} steps.')
+                print(f'episode {self.episode:<6}: avg score {avg_return / print_interval:0.5f}, avg len {avg_length / print_interval : <3} steps.')
                 avg_return, avg_length= 0.0, 0
+
+            if self.episode % eval_interval == 0:
+                self.evaluate_model()
 
             if i % save_interval == 0 or i == num_episodes - 1:
                 print(f'Episode {self.episode:<6}, saving checkpoint to {self.ckpt_file}')
